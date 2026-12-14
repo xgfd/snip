@@ -60,10 +60,17 @@ enum ConnectRPC {
         }
 
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(code) else {
+        return try validateHTTPResponse(data: data, statusCode: code)
+    }
+
+    static func validateHTTPResponse(data: Data, statusCode: Int) throws -> Data {
+        guard (200..<300).contains(statusCode) else {
             let text = String(data: data, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            throw CascadeClient.ClientError.rpcError(code, text.isEmpty ? "HTTP \(code)" : String(text.prefix(240)))
+            throw CascadeClient.ClientError.rpcError(
+                statusCode,
+                text.isEmpty ? "HTTP \(statusCode)" : String(text.prefix(240))
+            )
         }
         return data
     }

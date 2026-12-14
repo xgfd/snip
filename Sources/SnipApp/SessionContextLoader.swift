@@ -19,7 +19,7 @@ public enum SessionContextLoader {
 
     private static var cache: [String: CacheEntry] = [:]
     private static var inFlight: [String: InFlightFetch] = [:]
-    private static let freshTTL: TimeInterval = 10.0
+    static let freshTTL: TimeInterval = 45.0
 
     static func cached(for backend: CascadeBackend) -> [String: SessionContext] {
         let key = BackendRegistry.provider(for: backend).contextCacheKey()
@@ -30,6 +30,15 @@ public enum SessionContextLoader {
         cache.removeValue(forKey: key)
         inFlight[key]?.task.cancel()
         inFlight.removeValue(forKey: key)
+        CascadeClient.invalidateSessionCache(cacheKey: key)
+    }
+
+    nonisolated static func sanitizeSessionIDs(_ sessionIds: [String]) -> [String] {
+        sessionIds.filter { id in
+            !id.isEmpty && id.count <= 80 && id.allSatisfy { ch in
+                ch.isASCII && (ch.isLetter || ch.isNumber || ch == "-" || ch == "_")
+            }
+        }
     }
 
     /// Loads created/bookmarked artifacts (`.url.json`, `.metadata.json`, `.md`) and
@@ -37,31 +46,36 @@ public enum SessionContextLoader {
     static func fetch(
         backend: CascadeBackend,
         sessionIds: [String],
-        forceRefresh: Bool = false
+        forceRefresh: Bool = false,
+        now: Date = Date()
     ) async -> [String: SessionContext] {
-        let safeIds = sessionIds.filter { id in
-            !id.isEmpty && id.count <= 80 && id.allSatisfy { ch in
-                ch.isASCII && (ch.isLetter || ch.isNumber || ch == "-" || ch == "_")
-            }
-        }
+        let safeIds = sanitizeSessionIDs(sessionIds)
         guard !safeIds.isEmpty else { return [:] }
-        let requestedSet = Set(safeIds)
 
         let provider = BackendRegistry.provider(for: backend)
         let key = provider.contextCacheKey()
-        let now = Date()
+        let preservedFetchedAt: Date?
+        let idsToFetch: [String]
         if !forceRefresh,
            let entry = cache[key],
-           now.timeIntervalSince(entry.fetchedAt) < freshTTL,
-           requestedSet.isSubset(of: entry.scannedIds) {
-            return entry.contexts
+           now.timeIntervalSince(entry.fetchedAt) < freshTTL {
+            let missing = safeIds.filter { !entry.scannedIds.contains($0) }
+            if missing.isEmpty {
+                return entry.contexts
+            }
+            preservedFetchedAt = entry.fetchedAt
+            idsToFetch = missing
+        } else {
+            preservedFetchedAt = nil
+            idsToFetch = safeIds
         }
+        let fetchSet = Set(idsToFetch)
 
         // Only coalesce with an existing in-flight task when not force-refreshing
-        // and the in-flight task already covers every requested session ID.
+        // and the in-flight task already covers every session ID we need to fetch.
         if !forceRefresh,
            let existing = inFlight[key],
-           requestedSet.isSubset(of: existing.requestedIds) {
+           fetchSet.isSubset(of: existing.requestedIds) {
             return await existing.task.value
         }
 
@@ -71,29 +85,37 @@ public enum SessionContextLoader {
 
         let fallback = cache[key]?.contexts ?? [:]
         let task = Task<[String: SessionContext], Never> { @MainActor in
-            let fetched = await provider.fetchSessionContexts(sessionIds: safeIds)
+            let fetched = await provider.fetchSessionContexts(sessionIds: idsToFetch)
             guard !Task.isCancelled else { return cache[key]?.contexts ?? fallback }
             if let fetched {
                 var merged = cache[key]?.contexts ?? [:]
-                for id in safeIds {
+                for id in idsToFetch {
                     if let ctx = fetched[id] {
                         merged[id] = ctx
                     } else {
                         merged.removeValue(forKey: id)
                     }
                 }
-                let scanned = (cache[key]?.scannedIds ?? []).union(safeIds)
+                let scanned: Set<String>
+                let nextFetchedAt: Date
+                if let preservedFetchedAt {
+                    scanned = (cache[key]?.scannedIds ?? []).union(idsToFetch)
+                    nextFetchedAt = cache[key]?.fetchedAt ?? preservedFetchedAt
+                } else {
+                    scanned = Set(idsToFetch)
+                    nextFetchedAt = Date()
+                }
                 cache[key] = CacheEntry(
                     contexts: merged,
                     scannedIds: scanned,
-                    fetchedAt: Date()
+                    fetchedAt: nextFetchedAt
                 )
                 return merged
             }
             return fallback
         }
 
-        inFlight[key] = InFlightFetch(requestedIds: requestedSet, task: task)
+        inFlight[key] = InFlightFetch(requestedIds: fetchSet, task: task)
         let result = await task.value
         if inFlight[key]?.task == task {
             inFlight.removeValue(forKey: key)

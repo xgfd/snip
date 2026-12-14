@@ -43,6 +43,8 @@ public protocol AgentBackendProvider: AnyObject {
     var backend: CascadeBackend { get }
     var isAvailable: Bool { get }
     var isDesktopPasteOnly: Bool { get }
+    var supportsCurrentChatTarget: Bool { get }
+    var defaultTargetWhenUnmatched: CascadeSendTarget { get }
     var resolvedDesktopAppURL: URL? { get }
     var supportsLocalAppFallback: Bool { get }
     var supportsReconnectRetry: Bool { get }
@@ -87,6 +89,8 @@ public protocol AgentBackendProvider: AnyObject {
 public extension AgentBackendProvider {
     var isAvailable: Bool { true }
     var isDesktopPasteOnly: Bool { false }
+    var supportsCurrentChatTarget: Bool { supportsLocalAppFallback || isDesktopPasteOnly }
+    var defaultTargetWhenUnmatched: CascadeSendTarget { isDesktopPasteOnly ? .currentChat : .newChat }
     var showsConnectionWarnings: Bool { !isDesktopPasteOnly && !supportsLocalAppFallback }
     var resolvedDesktopAppURL: URL? { nil }
     var connectionWarning: BackendConnectionWarning? { nil }
@@ -184,7 +188,8 @@ public final class DesktopAppBackendProvider: AgentBackendProvider {
             displayName: "Claude",
             bundleIDs: ["com.anthropic.claudefordesktop"],
             fallbackAppNames: ["Claude"]
-        )
+        ),
+        cliSessionProvider: CLIBackendProvider.claudeCode
     )
 
     public static let chatgpt = DesktopAppBackendProvider(
@@ -207,17 +212,26 @@ public final class DesktopAppBackendProvider: AgentBackendProvider {
 
     public let backend: CascadeBackend
     public let spec: DesktopAppSpec
-    public let isDesktopPasteOnly = true
+    public let cliSessionProvider: CLIBackendProvider?
+    public var isDesktopPasteOnly: Bool { !(cliSessionProvider?.isAvailable ?? false) }
+    public let supportsCurrentChatTarget = true
+    public let defaultTargetWhenUnmatched: CascadeSendTarget = .currentChat
     public let supportsLocalAppFallback = false
     public let supportsReconnectRetry = false
     public let isConfiguredForAutoFallback = false
     public let unconfiguredErrorMessage: String? = nil
     public let settingsActionTitle: String? = nil
-    public let shouldOpenAfterSend = false
+    public let shouldOpenAfterSend = true
+    public let showsConnectionWarnings = false
 
-    public init(backend: CascadeBackend, spec: DesktopAppSpec) {
+    public init(
+        backend: CascadeBackend,
+        spec: DesktopAppSpec,
+        cliSessionProvider: CLIBackendProvider? = nil
+    ) {
         self.backend = backend
         self.spec = spec
+        self.cliSessionProvider = cliSessionProvider
     }
 
     public var resolvedDesktopAppURL: URL? {
@@ -262,8 +276,33 @@ public final class DesktopAppBackendProvider: AgentBackendProvider {
         )
     }
 
+    public func listCustomSessions(limit: Int) async throws -> [CascadeSession]? {
+        guard let cliSessionProvider else { return nil }
+        guard cliSessionProvider.isAvailable else { return [] }
+        return try await cliSessionProvider.listCustomSessions(limit: limit)
+    }
+
+    public func sendCustomMessage(
+        items: [CascadeSendItem],
+        target: CascadeSendTarget,
+        prompt: String,
+        openOrFocus: Bool
+    ) async throws -> String? {
+        if case .session = target, let cliSessionProvider {
+            return try await cliSessionProvider.sendCustomMessage(
+                items: items,
+                target: target,
+                prompt: prompt,
+                openOrFocus: openOrFocus,
+                preferDesktopApp: true
+            )
+        }
+        try await sendToDesktopApp(items: items, target: target, prompt: prompt, autoSubmit: true)
+        return ""
+    }
+
     public func contextCacheKey() -> String {
-        backend.rawValue
+        cliSessionProvider?.contextCacheKey() ?? backend.rawValue
     }
 
     public func connect(forceRefresh: Bool) async throws -> CascadeConnection {
@@ -274,7 +313,8 @@ public final class DesktopAppBackendProvider: AgentBackendProvider {
     public func shutdown() {}
 
     public func fetchSessionContexts(sessionIds: [String]) async -> [String: SessionContext]? {
-        nil
+        guard let cliSessionProvider, cliSessionProvider.isAvailable else { return nil }
+        return await cliSessionProvider.fetchSessionContexts(sessionIds: sessionIds)
     }
 
     public func didSendMessage(cascadeId: String, openOrFocus: Bool) {}
@@ -321,7 +361,7 @@ public enum BackendRegistry {
     public static var allBackends: [CascadeBackend] { availableProviders.map(\.backend) }
 
     public static func provider(for backend: CascadeBackend) -> any AgentBackendProvider {
-        providers.first { $0.backend == backend } ?? AntigravityBackendProvider.shared
+        providers.first { $0.backend == backend } ?? providers.first ?? AntigravityBackendProvider.shared
     }
 
     public static func backend(rawValue: String) -> CascadeBackend? {
@@ -334,8 +374,14 @@ public enum BackendRegistry {
         } else {
             // Insert additional RPC providers right after Antigravity (before CLI & desktop paste backends)
             // so primary agent hubs stay grouped at the top.
-            if !provider.isDesktopPasteOnly,
-               let firstSecondaryIdx = providers.firstIndex(where: { $0.isDesktopPasteOnly || ($0 is CLIBackendProvider) }) {
+            let isPrimaryRPC =
+                !provider.isDesktopPasteOnly
+                && !(provider is CLIBackendProvider)
+                && !(provider is DesktopAppBackendProvider)
+            if isPrimaryRPC,
+               let firstSecondaryIdx = providers.firstIndex(where: {
+                   $0.isDesktopPasteOnly || ($0 is CLIBackendProvider) || ($0 is DesktopAppBackendProvider)
+               }) {
                 providers.insert(provider, at: firstSecondaryIdx)
             } else {
                 providers.append(provider)

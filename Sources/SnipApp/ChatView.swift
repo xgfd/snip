@@ -62,7 +62,7 @@ struct ChatView: View {
         self.onClose = onClose
         let resolvedBackend = initialBackend ?? CascadeClient.backend
         let resolvedProvider = BackendRegistry.provider(for: resolvedBackend)
-        let defaultTarget: CascadeSendTarget = resolvedProvider.isDesktopPasteOnly ? .currentChat : .newChat
+        let defaultTarget: CascadeSendTarget = resolvedProvider.defaultTargetWhenUnmatched
         _backend = State(initialValue: resolvedBackend)
         _target = State(initialValue: initialTarget ?? defaultTarget)
         _userManuallyPickedTarget = State(initialValue: initialManualTarget)
@@ -129,7 +129,7 @@ struct ChatView: View {
                 userManuallyPickedTarget = false
                 isAutoSelectedTarget = false
                 autoMatchReason = nil
-                target = provider.isDesktopPasteOnly ? .currentChat : .newChat
+                target = provider.defaultTargetWhenUnmatched
             }
             if !provider.isDesktopPasteOnly {
                 refreshSessions()
@@ -148,7 +148,7 @@ struct ChatView: View {
             isAutoSelectedTarget = false
             autoMatchReason = nil
             agyActiveTitle = provider.activeWindowTitle()
-            target = provider.isDesktopPasteOnly ? .currentChat : .newChat
+            target = provider.defaultTargetWhenUnmatched
             sessions = []
             sessionError = nil
             connectionWarning = provider.showsConnectionWarnings
@@ -169,7 +169,7 @@ struct ChatView: View {
             let next = provider.connectionWarning
             connectionWarning = next
             if next == nil && hadWarning && !loadingSessions && sessions.isEmpty {
-                refreshSessions(forceContexts: true)
+                refreshSessions(forceSessions: true, forceContexts: true)
             }
         }
         .onChange(of: model.items.count) { _, newCount in
@@ -364,14 +364,14 @@ struct ChatView: View {
                let settingsTitle = activeProvider.settingsActionTitle {
                 Button(settingsTitle) {
                     if activeProvider.openSettings() {
-                        refreshSessions(forceContexts: true)
+                        refreshSessions(forceSessions: true, forceContexts: true)
                     }
                 }
                 .controlSize(.mini)
                 .buttonStyle(.bordered)
             } else {
                 Button(loadingSessions ? "Checking…" : "Retry") {
-                    refreshSessions(forceContexts: true)
+                    refreshSessions(forceSessions: true, forceContexts: true)
                 }
                 .controlSize(.mini)
                 .buttonStyle(.bordered)
@@ -597,7 +597,7 @@ struct ChatView: View {
                                 Button(title) {
                                     if provider.openSettings() {
                                         if backend == provider.backend {
-                                            refreshSessions(forceContexts: true)
+                                            refreshSessions(forceSessions: true, forceContexts: true)
                                         } else {
                                             backend = provider.backend
                                         }
@@ -654,7 +654,7 @@ struct ChatView: View {
                     }
                 }
             } else {
-                if provider.supportsLocalAppFallback {
+                if provider.supportsCurrentChatTarget {
                     Button {
                         selectManualTarget(.currentChat)
                     } label: {
@@ -679,7 +679,12 @@ struct ChatView: View {
                 Button {
                     selectManualTarget(.newChat)
                 } label: {
-                    let newLabel = (provider.supportsLocalAppFallback && !agyHasDirectRPC) ? "New Conversation (⌘N)" : "New Conversation"
+                    let newLabel: String = {
+                        if provider is DesktopAppBackendProvider {
+                            return "New Chat (⌘N)"
+                        }
+                        return (provider.supportsLocalAppFallback && !agyHasDirectRPC) ? "New Conversation (⌘N)" : "New Conversation"
+                    }()
                     if case .newChat = target {
                         Label(newLabel, systemImage: "checkmark")
                     } else {
@@ -717,7 +722,7 @@ struct ChatView: View {
                     if let settingsTitle = provider.settingsActionTitle {
                         Button(settingsTitle) {
                             if provider.openSettings() {
-                                refreshSessions()
+                                refreshSessions(forceSessions: true, forceContexts: true)
                             }
                         }
                     }
@@ -731,7 +736,7 @@ struct ChatView: View {
                     }
                 }
                 Button("Refresh") {
-                    refreshSessions(forceContexts: true)
+                    refreshSessions(forceSessions: true, forceContexts: true)
                 }
             }
         } label: {
@@ -786,9 +791,11 @@ struct ChatView: View {
         matchTask?.cancel()
         guard !sessions.isEmpty else {
             guard !loadingSessions else { return }
-            target = .newChat
+            target = activeProvider.defaultTargetWhenUnmatched
             isAutoSelectedTarget = true
-            autoMatchReason = "No existing sessions — New Conversation"
+            autoMatchReason = activeProvider.defaultTargetWhenUnmatched == .currentChat
+                ? "No matching Code session — Current Chat"
+                : "No existing sessions — New Conversation"
             return
         }
         let activeBackend = backend
@@ -808,11 +815,15 @@ struct ChatView: View {
             guard !Task.isCancelled, !userManuallyPickedTarget, activeBackend == backend else { return }
             if let matched = result.session {
                 target = .session(matched)
+                autoMatchReason = result.reason
             } else {
-                target = .newChat
+                target = activeProvider.defaultTargetWhenUnmatched
+                autoMatchReason = activeProvider.defaultTargetWhenUnmatched == .currentChat
+                    ? "No close match — Current Chat"
+                    : result.reason
             }
             isAutoSelectedTarget = true
-            autoMatchReason = result.reason
+            matchTask = nil
         }
     }
 
@@ -821,7 +832,7 @@ struct ChatView: View {
         case .currentChat:
             return currentChatLabel
         case .newChat:
-            if activeProvider.isDesktopPasteOnly {
+            if activeProvider is DesktopAppBackendProvider {
                 return "New Chat (⌘N)"
             }
             return (activeProvider.supportsLocalAppFallback && !agyHasDirectRPC) ? "New Conversation (⌘N)" : "New Conversation"
@@ -848,7 +859,7 @@ struct ChatView: View {
         if let title = agyActiveTitle, !title.isEmpty {
             return title
         }
-        return activeProvider.isDesktopPasteOnly ? "Current Chat" : "Current Conversation"
+        return (activeProvider is DesktopAppBackendProvider) ? "Current Chat" : "Current Conversation"
     }
 
     private var otherSessions: [CascadeSession] {
@@ -856,7 +867,7 @@ struct ChatView: View {
         return sessions.filter { $0.id != currentID }
     }
 
-    private func refreshSessions(forceContexts: Bool = false) {
+    private func refreshSessions(forceSessions: Bool = false, forceContexts: Bool = false) {
         refreshTask?.cancel()
         refreshTask = nil
         contextTask?.cancel()
@@ -881,7 +892,31 @@ struct ChatView: View {
             return
         }
 
-        loadingSessions = true
+        // Seed from the in-memory session cache so auto-matching runs immediately
+        // instead of waiting on a remote round-trip, then refresh in the background.
+        if sessions.isEmpty {
+            let cached = CascadeClient.cachedSessions(for: activeBackend, limit: 40)
+            if !cached.isEmpty {
+                sessions = cached
+                if !userManuallyPickedTarget {
+                    scheduleAutoMatch(delayMs: 0)
+                }
+            }
+        }
+
+        // Start context loading in parallel with session refresh using cached IDs
+        // (or coalesce onto a pre-warmed fetch) on normal opens.
+        let earlyTopIds: Set<String>
+        if !forceContexts && !sessions.isEmpty {
+            earlyTopIds = Set(SessionMatcher.recentCandidateSessions(from: sessions).map(\.id))
+            if !earlyTopIds.isEmpty {
+                refreshSessionContexts(for: activeBackend, sessions: sessions, force: false)
+            }
+        } else {
+            earlyTopIds = []
+        }
+
+        loadingSessions = sessions.isEmpty
         let supportsLocalFallback = provider.supportsLocalAppFallback
         refreshTask = Task { @MainActor in
             if supportsLocalFallback {
@@ -893,47 +928,74 @@ struct ChatView: View {
                         CascadeSession(id: $0.id, title: $0.title)
                     }
                     guard !Task.isCancelled, activeBackend == backend else { return }
+                    CascadeClient.recordCachedSessions(loaded, for: activeBackend, limit: 30)
+                    let changed = (loaded != sessions)
                     sessions = loaded
                     loadingSessions = false
-                    if !userManuallyPickedTarget {
+                    if !userManuallyPickedTarget && (changed || (!isAutoSelectedTarget && matchTask == nil)) {
                         scheduleAutoMatch(delayMs: 0)
                     }
-                    refreshSessionContexts(for: activeBackend, sessions: loaded, force: forceContexts)
+                    let loadedTopIds = Set(SessionMatcher.recentCandidateSessions(from: loaded).map(\.id))
+                    if earlyTopIds.isEmpty || loadedTopIds != earlyTopIds {
+                        refreshSessionContexts(for: activeBackend, sessions: loaded, force: forceContexts)
+                    }
                     return
                 }
             }
 
             do {
-                let loaded = try await CascadeClient.listSessions(backend: activeBackend, limit: 40)
+                let effectiveForceSessions = forceSessions
+                    || (provider.showsConnectionWarnings && provider.connectionWarning != nil)
+                let loaded = try await CascadeClient.listSessions(
+                    backend: activeBackend,
+                    limit: 40,
+                    forceRefresh: effectiveForceSessions
+                )
                 guard !Task.isCancelled, activeBackend == backend else { return }
+                let changed = (loaded != sessions)
                 sessions = loaded
                 sessionError = nil
-                connectionWarning = nil
+                connectionWarning = provider.showsConnectionWarnings ? provider.connectionWarning : nil
                 loadingSessions = false
                 if userManuallyPickedTarget {
                     if case .session(let chosen) = target,
                        let updated = loaded.first(where: { $0.id == chosen.id }) {
                         target = .session(updated)
                     }
-                } else {
+                } else if changed || (!isAutoSelectedTarget && matchTask == nil) {
                     scheduleAutoMatch(delayMs: 0)
                 }
-                refreshSessionContexts(for: activeBackend, sessions: loaded, force: forceContexts)
+                let loadedTopIds = Set(SessionMatcher.recentCandidateSessions(from: loaded).map(\.id))
+                if earlyTopIds.isEmpty || loadedTopIds != earlyTopIds {
+                    refreshSessionContexts(for: activeBackend, sessions: loaded, force: forceContexts)
+                }
+            } catch is CancellationError {
+                if !Task.isCancelled, activeBackend == backend {
+                    loadingSessions = false
+                }
             } catch {
                 guard !Task.isCancelled, activeBackend == backend else { return }
                 sessionError = error.localizedDescription
                 if supportsLocalFallback {
+                    agyHasDirectRPC = false
                     let loaded = await AntigravityApp.listRecentConversationsAsync(limit: 30).map {
                         CascadeSession(id: $0.id, title: $0.title)
                     }
                     guard !Task.isCancelled, activeBackend == backend else { return }
+                    CascadeClient.recordCachedSessions(loaded, for: activeBackend, limit: 30)
+                    let changed = (loaded != sessions)
                     sessions = loaded
                     loadingSessions = false
-                    if !userManuallyPickedTarget {
+                    if !userManuallyPickedTarget && (changed || (!isAutoSelectedTarget && matchTask == nil)) {
                         scheduleAutoMatch(delayMs: 0)
                     }
-                    refreshSessionContexts(for: activeBackend, sessions: loaded, force: forceContexts)
+                    let loadedTopIds = Set(SessionMatcher.recentCandidateSessions(from: loaded).map(\.id))
+                    if earlyTopIds.isEmpty || loadedTopIds != earlyTopIds {
+                        refreshSessionContexts(for: activeBackend, sessions: loaded, force: forceContexts)
+                    }
                 } else {
+                    contextTask?.cancel()
+                    contextTask = nil
                     sessions = []
                     loadingSessions = false
                     connectionWarning = provider.connectionWarning ?? BackendConnectionWarning(
@@ -943,7 +1005,7 @@ struct ChatView: View {
                         shouldNotifyUser: false
                     )
                     if !userManuallyPickedTarget {
-                        target = .newChat
+                        target = provider.defaultTargetWhenUnmatched
                         isAutoSelectedTarget = false
                         autoMatchReason = nil
                     }

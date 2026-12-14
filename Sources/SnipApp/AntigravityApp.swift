@@ -164,11 +164,31 @@ enum AntigravityApp {
 
         try await activateAntigravity()
 
+        let expectedBundleIDs = [bundleID]
+        let displayName = "Antigravity"
+        let pb = NSPasteboard.general
+        let savedClipboard = DesktopAppSender.PasteboardSnapshot.capture(from: pb)
+        var lastWrittenChangeCount: Int?
+        var completedPaste = false
+        defer {
+            if let expectedCount = lastWrittenChangeCount {
+                if completedPaste {
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(250))
+                        savedClipboard.restore(to: .general, onlyIfChangeCount: expectedCount)
+                    }
+                } else {
+                    savedClipboard.restore(to: .general, onlyIfChangeCount: expectedCount)
+                }
+            }
+        }
+
         switch target {
         case .currentChat:
             break
 
         case .newChat:
+            try DesktopAppSender.ensureFrontmost(expectedBundleIDs: expectedBundleIDs, displayName: displayName)
             postKey(CGKeyCode(kVK_ANSI_N), flags: .maskCommand)
             try? await Task.sleep(for: .milliseconds(380))
 
@@ -181,24 +201,28 @@ enum AntigravityApp {
             )
             if !alreadyOpen {
                 // Use Antigravity's Cmd+K Conversations palette to open the chosen conversation.
+                try DesktopAppSender.ensureFrontmost(expectedBundleIDs: expectedBundleIDs, displayName: displayName)
                 postKey(CGKeyCode(kVK_ANSI_K), flags: .maskCommand)
                 try? await Task.sleep(for: .milliseconds(260))
 
-                let pb = NSPasteboard.general
+                try DesktopAppSender.ensureFrontmost(expectedBundleIDs: expectedBundleIDs, displayName: displayName)
                 pb.clearContents()
                 pb.setString(conv.title, forType: .string)
+                lastWrittenChangeCount = pb.changeCount
                 postKey(CGKeyCode(kVK_ANSI_V), flags: .maskCommand)
                 try? await Task.sleep(for: .milliseconds(320))
 
+                try DesktopAppSender.ensureFrontmost(expectedBundleIDs: expectedBundleIDs, displayName: displayName)
                 postKey(CGKeyCode(kVK_Return), flags: [])
                 try? await Task.sleep(for: .milliseconds(450))
             }
         }
 
         for (idx, png) in imageDatas.enumerated() {
-            let pb = NSPasteboard.general
+            try DesktopAppSender.ensureFrontmost(expectedBundleIDs: expectedBundleIDs, displayName: displayName)
             pb.clearContents()
             pb.setData(png, forType: .png)
+            lastWrittenChangeCount = pb.changeCount
             postKey(CGKeyCode(kVK_ANSI_V), flags: .maskCommand)
             if idx < imageDatas.count - 1 || !finalPrompt.isEmpty || autoSubmit {
                 try? await Task.sleep(for: .milliseconds(220))
@@ -206,24 +230,33 @@ enum AntigravityApp {
         }
 
         if !finalPrompt.isEmpty {
-            let pb = NSPasteboard.general
+            try DesktopAppSender.ensureFrontmost(expectedBundleIDs: expectedBundleIDs, displayName: displayName)
             pb.clearContents()
             pb.setString(finalPrompt, forType: .string)
+            lastWrittenChangeCount = pb.changeCount
             postKey(CGKeyCode(kVK_ANSI_V), flags: .maskCommand)
             if autoSubmit {
                 try? await Task.sleep(for: .milliseconds(150))
+                try DesktopAppSender.ensureFrontmost(expectedBundleIDs: expectedBundleIDs, displayName: displayName)
                 postKey(CGKeyCode(kVK_Return), flags: [])
             }
         } else if autoSubmit && !imageDatas.isEmpty {
             try? await Task.sleep(for: .milliseconds(200))
+            try DesktopAppSender.ensureFrontmost(expectedBundleIDs: expectedBundleIDs, displayName: displayName)
             postKey(CGKeyCode(kVK_Return), flags: [])
         }
+        completedPaste = true
     }
 
     private static func activateAntigravity() async throws {
+        let expectedBundleIDs = [bundleID]
         if let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
             app.activate(options: [.activateAllWindows])
-            try? await Task.sleep(for: .milliseconds(220))
+            try await DesktopAppSender.waitUntilFrontmost(
+                expectedBundleIDs: expectedBundleIDs,
+                displayName: "Antigravity",
+                timeoutMs: 1500
+            )
             return
         }
 
@@ -237,7 +270,15 @@ enum AntigravityApp {
         config.activates = true
         do {
             _ = try await NSWorkspace.shared.openApplication(at: appURL, configuration: config)
-            try? await Task.sleep(for: .milliseconds(1000))
+            try await DesktopAppSender.waitUntilFrontmost(
+                expectedBundleIDs: expectedBundleIDs,
+                displayName: "Antigravity",
+                timeoutMs: 4000
+            )
+            try? await Task.sleep(for: .milliseconds(600))
+            try DesktopAppSender.ensureFrontmost(expectedBundleIDs: expectedBundleIDs, displayName: "Antigravity")
+        } catch let focusErr as DesktopAppSender.SendError {
+            throw focusErr
         } catch {
             let err = SendError.launchFailed(error.localizedDescription)
             Notifier.warn(err.localizedDescription)

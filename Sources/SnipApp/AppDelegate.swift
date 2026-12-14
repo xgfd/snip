@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import ScreenCaptureKit
 import SnipCore
 
@@ -8,9 +9,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private let snipHotkey = Hotkey(id: 1)
     private var backendChangeObserver: NSObjectProtocol?
+    private var sigtermSource: DispatchSourceSignal?
     private var lastNotifiedWarningKey: String?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        installSigtermHandler()
         UserDefaults.standard.set(150, forKey: "NSInitialToolTipDelay")
         setUpEditMenu()
         setUpStatusItem()
@@ -23,7 +26,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ChatPanelController.shared.handleCapturedSelection(context)
         }
         OverlayController.shared.onWillCapture = {
+            let shouldPrewarm = !ChatPanelController.shared.isPresented
             ChatPanelController.shared.suspendIfOpenForAdditionalCapture()
+            if shouldPrewarm {
+                CascadeClient.prewarm()
+            }
         }
         OverlayController.shared.onCancel = { restoreFocus in
             ChatPanelController.shared.resumeIfSuspendedAfterCancel(activate: restoreFocus)
@@ -58,6 +65,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        sigtermSource?.cancel()
+        sigtermSource = nil
         if let obs = backendChangeObserver {
             NotificationCenter.default.removeObserver(obs)
             backendChangeObserver = nil
@@ -66,6 +75,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ChatPanelController.shared.prepareForTermination()
         OverlayController.shared.cancel(restoreFocus: false)
         CascadeClient.shutdownBackends()
+    }
+
+    /// Routes SIGTERM (for example from package uninstallers) through
+    /// `NSApp.terminate` so `applicationWillTerminate` shuts down backends cleanly.
+    ///
+    /// Uses a caught no-op handler instead of `SIG_IGN` so POSIX `exec()` resets
+    /// `SIGTERM` to `SIG_DFL` in spawned child processes (such as `ssh`), and listens
+    /// on a background queue so active modal alerts can be aborted instead of stalling.
+    nonisolated static func makeSigtermSource(
+        onSignal: @escaping @Sendable () -> Void
+    ) -> DispatchSourceSignal {
+        Darwin.signal(SIGTERM, { _ in })
+        let source = DispatchSource.makeSignalSource(
+            signal: SIGTERM,
+            queue: DispatchQueue.global(qos: .userInitiated)
+        )
+        source.setEventHandler(handler: onSignal)
+        source.resume()
+        return source
+    }
+
+    nonisolated static func resetSigtermHandler() {
+        Darwin.signal(SIGTERM, SIG_DFL)
+    }
+
+    nonisolated static func sendSigtermToSelf() {
+        _ = Darwin.kill(Darwin.getpid(), SIGTERM)
+    }
+
+    /// Aborts any active modal loop on the main `CFRunLoop` (which services `.modalPanel`
+    /// even when `DispatchQueue.main` is blocked inside `runModal`) before scheduling
+    /// termination on `DispatchQueue.main` once `runModal()` has unwound.
+    nonisolated static func abortModalAndScheduleMainTermination(
+        terminate: @escaping @MainActor @Sendable () -> Void = { NSApp.terminate(nil) }
+    ) {
+        let modes: [CFString] = [
+            RunLoop.Mode.modalPanel.rawValue as CFString,
+            RunLoop.Mode.eventTracking.rawValue as CFString,
+            CFRunLoopMode.commonModes.rawValue,
+        ]
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), modes as CFArray) {
+            MainActor.assumeIsolated {
+                if NSApp?.modalWindow != nil {
+                    NSApp.abortModal()
+                }
+            }
+        }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                terminate()
+            }
+        }
+    }
+
+    private func installSigtermHandler() {
+        sigtermSource = Self.makeSigtermSource {
+            Self.abortModalAndScheduleMainTermination()
+        }
     }
 
     private func setUpEditMenu() {
@@ -201,7 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let provider = BackendRegistry.provider(for: active)
         Task { @MainActor in
             await provider.probeConnectionHealth()
-            _ = try? await CascadeClient.listSessions(backend: active, limit: 1)
+            _ = try? await CascadeClient.listSessions(backend: active, limit: 40, forceRefresh: true)
         }
     }
 

@@ -32,21 +32,53 @@ public enum CascadeClient {
     private static let backendKey = "snip.cascade.backend"
     private static let ignoredTitlesKey = "snip.cascade.ignoredTitles"
 
+    private struct SessionCacheEntry {
+        let sessions: [Session]
+        let limit: Int
+        let fetchedAt: Date
+    }
+
+    private struct InFlightSessionFetch {
+        let limit: Int
+        let task: Task<[Session], Error>
+    }
+
+    private static var sessionCache: [String: SessionCacheEntry] = [:]
+    private static var inFlightSessions: [String: InFlightSessionFetch] = [:]
+    private static var sessionInvalidationGen: [String: UInt64] = [:]
+    static let sessionFreshTTL: TimeInterval = 3.0
+    static let sessionSeedTTL: TimeInterval = 300.0
+
+    public nonisolated static func resolveDefaultBackend(
+        available: [(backend: Backend, isConfiguredForAutoFallback: Bool)],
+        savedRawValue: String?,
+        hasLocalAntigravityHub: () -> Bool
+    ) -> Backend {
+        if available.count <= 1 {
+            return available.first?.backend ?? .antigravity
+        }
+        if let raw = savedRawValue,
+           let matched = available.first(where: { $0.backend.rawValue == raw }) {
+            return matched.backend
+        }
+        if !hasLocalAntigravityHub(),
+           let fallback = available.first(where: \.isConfiguredForAutoFallback) {
+            return fallback.backend
+        }
+        if available.contains(where: { $0.backend == .antigravity }) {
+            return .antigravity
+        }
+        return available[0].backend
+    }
+
     public static var backend: Backend {
         get {
             let available = BackendRegistry.availableProviders
-            if available.count <= 1 {
-                return available.first?.backend ?? .antigravity
-            }
-            if let raw = UserDefaults.standard.string(forKey: backendKey),
-               let parsed = BackendRegistry.backend(rawValue: raw) {
-                return parsed
-            }
-            if !hasLocalAntigravityHub,
-               let fallback = available.first(where: \.isConfiguredForAutoFallback) {
-                return fallback.backend
-            }
-            return .antigravity
+            return resolveDefaultBackend(
+                available: available.map { ($0.backend, $0.isConfiguredForAutoFallback) },
+                savedRawValue: UserDefaults.standard.string(forKey: backendKey),
+                hasLocalAntigravityHub: { MainActor.assumeIsolated { hasLocalAntigravityHub } }
+            )
         }
         set {
             guard BackendRegistry.availableProviders.count > 1 else { return }
@@ -69,6 +101,38 @@ public enum CascadeClient {
         }
     }
 
+    static func cachedSessions(
+        for backend: Backend,
+        limit: Int = 40,
+        now: Date = Date()
+    ) -> [Session] {
+        let provider = BackendRegistry.provider(for: backend)
+        guard provider.connectionWarning == nil else { return [] }
+        let key = provider.contextCacheKey()
+        guard let entry = sessionCache[key],
+              now.timeIntervalSince(entry.fetchedAt) < sessionSeedTTL else {
+            return []
+        }
+        return Array(entry.sessions.prefix(limit))
+    }
+
+    static func recordCachedSessions(
+        _ sessions: [Session],
+        for backend: Backend,
+        limit: Int = 40,
+        now: Date = Date()
+    ) {
+        let key = BackendRegistry.provider(for: backend).contextCacheKey()
+        sessionCache[key] = SessionCacheEntry(sessions: sessions, limit: limit, fetchedAt: now)
+    }
+
+    public static func invalidateSessionCache(cacheKey key: String) {
+        sessionInvalidationGen[key, default: 0] &+= 1
+        sessionCache.removeValue(forKey: key)
+        inFlightSessions[key]?.task.cancel()
+        inFlightSessions.removeValue(forKey: key)
+    }
+
     static func cachedSessionContexts(for backend: Backend) -> [String: SessionContext] {
         SessionContextLoader.cached(for: backend)
     }
@@ -83,6 +147,62 @@ public enum CascadeClient {
             sessionIds: sessionIds,
             forceRefresh: forceRefresh
         )
+    }
+
+    /// Warms the session list and (when cached session IDs already exist) session
+    /// contexts in parallel while the capture overlay is active, so auto-matching
+    /// can resolve immediately once the composer opens.
+    static func prewarm(backend explicitBackend: Backend? = nil, limit: Int = 40) {
+        let activeBackend = explicitBackend ?? self.backend
+        let provider = BackendRegistry.provider(for: activeBackend)
+        guard !provider.isDesktopPasteOnly,
+              provider.unconfiguredErrorMessage == nil else {
+            return
+        }
+
+        let priorSessions = cachedSessions(for: activeBackend, limit: limit)
+        let priorTopIds = SessionMatcher.recentCandidateSessions(from: priorSessions).map(\.id)
+        let supportsLocalFallback = provider.supportsLocalAppFallback
+        Task { @MainActor in
+            if supportsLocalFallback {
+                let hasHub = await hasLocalAntigravityHubAsync()
+                if !hasHub {
+                    let loaded = await AntigravityApp.listRecentConversationsAsync(limit: 30).map {
+                        CascadeSession(id: $0.id, title: $0.title)
+                    }
+                    recordCachedSessions(loaded, for: activeBackend, limit: 30)
+                    let topIds = SessionMatcher.recentCandidateSessions(from: loaded).map(\.id)
+                    if !topIds.isEmpty, Set(topIds) != Set(priorTopIds) {
+                        _ = await SessionContextLoader.fetch(
+                            backend: activeBackend,
+                            sessionIds: topIds,
+                            forceRefresh: false
+                        )
+                    }
+                    return
+                }
+            }
+            guard let loaded = try? await listSessions(backend: activeBackend, limit: limit) else {
+                return
+            }
+            let topIds = SessionMatcher.recentCandidateSessions(from: loaded).map(\.id)
+            if !topIds.isEmpty, Set(topIds) != Set(priorTopIds) {
+                _ = await SessionContextLoader.fetch(
+                    backend: activeBackend,
+                    sessionIds: topIds,
+                    forceRefresh: false
+                )
+            }
+        }
+        if !priorTopIds.isEmpty {
+            Task { @MainActor in
+                _ = await SessionContextLoader.fetch(
+                    backend: activeBackend,
+                    sessionIds: priorTopIds,
+                    forceRefresh: false
+                )
+            }
+        }
     }
 
     // MARK: - Hub Discovery
@@ -241,25 +361,107 @@ public enum CascadeClient {
         }
     }
 
-    static func listSessions(backend: Backend, limit: Int = 40) async throws -> [Session] {
-        let ignored = ignoredSessionTitles()
+    static func listSessions(
+        backend: Backend,
+        limit: Int = 40,
+        forceRefresh: Bool = false,
+        now: Date = Date()
+    ) async throws -> [Session] {
         let provider = BackendRegistry.provider(for: backend)
-        do {
-            if let custom = try await provider.listCustomSessions(limit: limit) {
-                let filtered = custom.filter { !ignored.contains($0.title) }
-                provider.noteConnectionSucceeded()
-                return filtered
+        let key = provider.contextCacheKey()
+        var bypassCache = forceRefresh || (provider.connectionWarning != nil)
+
+        while true {
+            let startInvalidationGen = sessionInvalidationGen[key, default: 0]
+            if !bypassCache,
+               provider.connectionWarning == nil,
+               let entry = sessionCache[key],
+               entry.limit >= limit,
+               now.timeIntervalSince(entry.fetchedAt) < sessionFreshTTL {
+                return Array(entry.sessions.prefix(limit))
             }
-            let sessions = try await withReconnect(backend: backend) { conn in
-                try await listSessions(conn: conn, ignored: ignored, limit: limit)
+            if !bypassCache,
+               let existing = inFlightSessions[key],
+               existing.limit >= limit {
+                do {
+                    let fetched = try await existing.task.value
+                    return Array(fetched.prefix(limit))
+                } catch is CancellationError {
+                    // If our own task wasn't cancelled and the cache wasn't explicitly invalidated,
+                    // another caller superseded the in-flight fetch (e.g. with a larger limit or
+                    // forceRefresh); retry against the superseding fetch/cache instead of failing.
+                    guard !Task.isCancelled,
+                          sessionInvalidationGen[key, default: 0] == startInvalidationGen else {
+                        throw CancellationError()
+                    }
+                    continue
+                }
             }
-            provider.noteConnectionSucceeded()
-            return sessions
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            provider.noteConnectionFailed(error)
-            throw error
+
+            inFlightSessions[key]?.task.cancel()
+            let ignored = ignoredSessionTitles()
+            let fetchLimit = limit
+            let forcedFetch = forceRefresh
+            let task = Task<[Session], Error> { @MainActor in
+                do {
+                    let result: [Session]
+                    if let custom = try await provider.listCustomSessions(limit: fetchLimit) {
+                        result = custom.filter { !ignored.contains($0.title) }
+                    } else {
+                        result = try await withReconnect(backend: backend) { conn in
+                            try await listSessions(conn: conn, ignored: ignored, limit: fetchLimit)
+                        }
+                    }
+                    guard !Task.isCancelled else { throw CancellationError() }
+                    let completedAt = Date()
+                    let keepLargerFreshCache = !forcedFetch
+                        && provider.connectionWarning == nil
+                        && (sessionCache[key].map {
+                            $0.limit > fetchLimit && completedAt.timeIntervalSince($0.fetchedAt) < sessionFreshTTL
+                        } ?? false)
+                    if !keepLargerFreshCache {
+                        sessionCache[key] = SessionCacheEntry(
+                            sessions: result,
+                            limit: fetchLimit,
+                            fetchedAt: completedAt
+                        )
+                    }
+                    provider.noteConnectionSucceeded()
+                    return result
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    if !Task.isCancelled {
+                        sessionCache.removeValue(forKey: key)
+                        provider.noteConnectionFailed(error)
+                    }
+                    throw error
+                }
+            }
+            inFlightSessions[key] = InFlightSessionFetch(limit: fetchLimit, task: task)
+            do {
+                let result = try await task.value
+                if inFlightSessions[key]?.task == task {
+                    inFlightSessions.removeValue(forKey: key)
+                }
+                return result
+            } catch is CancellationError {
+                if inFlightSessions[key]?.task == task {
+                    inFlightSessions.removeValue(forKey: key)
+                }
+                guard !Task.isCancelled,
+                      sessionInvalidationGen[key, default: 0] == startInvalidationGen else {
+                    throw CancellationError()
+                }
+                // Superseded by a newer in-flight fetch; adopt its result on the next iteration.
+                bypassCache = false
+                continue
+            } catch {
+                if inFlightSessions[key]?.task == task {
+                    inFlightSessions.removeValue(forKey: key)
+                }
+                throw error
+            }
         }
     }
 
@@ -480,6 +682,7 @@ public enum CascadeClient {
         openOrFocusAfterSend: Bool = false
     ) async throws -> String? {
         let provider = BackendRegistry.provider(for: backend)
+        let cacheKey = provider.contextCacheKey()
         do {
             if let handledId = try await provider.sendCustomMessage(
                 items: items,
@@ -487,12 +690,16 @@ public enum CascadeClient {
                 prompt: prompt,
                 openOrFocus: openOrFocusAfterSend
             ) {
+                if case .newChat = target {
+                    sessionCache.removeValue(forKey: cacheKey)
+                }
                 provider.noteConnectionSucceeded()
                 return handledId.isEmpty ? nil : handledId
             }
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            sessionCache.removeValue(forKey: cacheKey)
             provider.noteConnectionFailed(error)
             throw error
         }
@@ -525,10 +732,14 @@ public enum CascadeClient {
                     }
                 )
             }
+            if createdCascadeId != nil {
+                sessionCache.removeValue(forKey: cacheKey)
+            }
             provider.noteConnectionSucceeded()
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            sessionCache.removeValue(forKey: cacheKey)
             provider.noteConnectionFailed(error)
             throw error
         }

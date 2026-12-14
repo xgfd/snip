@@ -52,6 +52,13 @@ enum DesktopAppSender {
         resolveAppURL(for: spec) != nil
     }
 
+    static func isRunning(_ spec: DesktopAppSpec) -> Bool {
+        spec.bundleIDs.contains { bundleID in
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                .contains { !$0.isTerminated }
+        }
+    }
+
     static func activeWindowTitle(for spec: DesktopAppSpec) -> String? {
         let running = spec.bundleIDs.compactMap {
             NSRunningApplication.runningApplications(withBundleIdentifier: $0).first
@@ -83,6 +90,7 @@ enum DesktopAppSender {
         case accessibilityDenied(String)
         case appNotFound(String)
         case launchFailed(String, String)
+        case focusLost(String)
 
         var errorDescription: String? {
             switch self {
@@ -92,7 +100,79 @@ enum DesktopAppSender {
                 return "\(app).app was not found on this Mac."
             case .launchFailed(let app, let detail):
                 return "Could not launch \(app): \(detail)"
+            case .focusLost(let app):
+                return "\(app) was not frontmost, so Snip cancelled paste to avoid sending into another window."
             }
+        }
+    }
+
+    nonisolated static func isTargetFrontmost(
+        frontmostBundleID: String?,
+        expectedBundleIDs: [String]
+    ) -> Bool {
+        guard let active = frontmostBundleID, !active.isEmpty else { return false }
+        return expectedBundleIDs.contains { $0.caseInsensitiveCompare(active) == .orderedSame }
+    }
+
+    static func waitUntilFrontmost(
+        expectedBundleIDs: [String],
+        displayName: String,
+        timeoutMs: Int
+    ) async throws {
+        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
+        while Date() < deadline {
+            if isTargetFrontmost(
+                frontmostBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+                expectedBundleIDs: expectedBundleIDs
+            ) {
+                try? await Task.sleep(for: .milliseconds(120))
+                try ensureFrontmost(expectedBundleIDs: expectedBundleIDs, displayName: displayName)
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        try ensureFrontmost(expectedBundleIDs: expectedBundleIDs, displayName: displayName)
+    }
+
+    static func ensureFrontmost(expectedBundleIDs: [String], displayName: String) throws {
+        let active = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        guard isTargetFrontmost(frontmostBundleID: active, expectedBundleIDs: expectedBundleIDs) else {
+            let err = SendError.focusLost(displayName)
+            Notifier.warn(err.localizedDescription)
+            throw err
+        }
+    }
+
+    struct PasteboardSnapshot: Sendable {
+        private let items: [[String: Data]]
+
+        @MainActor
+        static func capture(from pb: NSPasteboard = .general) -> PasteboardSnapshot {
+            let captured: [[String: Data]] = (pb.pasteboardItems ?? []).compactMap { item in
+                var entry: [String: Data] = [:]
+                for type in item.types {
+                    if let data = item.data(forType: type) {
+                        entry[type.rawValue] = data
+                    }
+                }
+                return entry.isEmpty ? nil : entry
+            }
+            return PasteboardSnapshot(items: captured)
+        }
+
+        @MainActor
+        func restore(to pb: NSPasteboard = .general, onlyIfChangeCount expectedChangeCount: Int) {
+            guard pb.changeCount == expectedChangeCount else { return }
+            pb.clearContents()
+            guard !items.isEmpty else { return }
+            let restoredItems = items.map { entry -> NSPasteboardItem in
+                let pbItem = NSPasteboardItem()
+                for (rawType, data) in entry {
+                    pbItem.setData(data, forType: NSPasteboard.PasteboardType(rawType))
+                }
+                return pbItem
+            }
+            pb.writeObjects(restoredItems)
         }
     }
 
@@ -140,15 +220,36 @@ enum DesktopAppSender {
 
         try await activateApp(spec: spec)
 
+        let pb = NSPasteboard.general
+        let savedClipboard = PasteboardSnapshot.capture(from: pb)
+        var lastWrittenChangeCount: Int?
+        var completedPaste = false
+        defer {
+            if let expectedCount = lastWrittenChangeCount {
+                if completedPaste {
+                    Task { @MainActor in
+                        // Give the target app time to finish reading the final Cmd+V
+                        // before restoring the user's previous clipboard.
+                        try? await Task.sleep(for: .milliseconds(250))
+                        savedClipboard.restore(to: .general, onlyIfChangeCount: expectedCount)
+                    }
+                } else {
+                    savedClipboard.restore(to: .general, onlyIfChangeCount: expectedCount)
+                }
+            }
+        }
+
         if case .newChat = target {
+            try ensureFrontmost(expectedBundleIDs: spec.bundleIDs, displayName: spec.displayName)
             postKey(CGKeyCode(kVK_ANSI_N), flags: .maskCommand)
             try? await Task.sleep(for: .milliseconds(380))
         }
 
         for (idx, png) in imageDatas.enumerated() {
-            let pb = NSPasteboard.general
+            try ensureFrontmost(expectedBundleIDs: spec.bundleIDs, displayName: spec.displayName)
             pb.clearContents()
             pb.setData(png, forType: .png)
+            lastWrittenChangeCount = pb.changeCount
             postKey(CGKeyCode(kVK_ANSI_V), flags: .maskCommand)
             let hasMore = idx < imageDatas.count - 1 || !finalPrompt.isEmpty || autoSubmit
             if hasMore {
@@ -157,25 +258,33 @@ enum DesktopAppSender {
         }
 
         if !finalPrompt.isEmpty {
-            let pb = NSPasteboard.general
+            try ensureFrontmost(expectedBundleIDs: spec.bundleIDs, displayName: spec.displayName)
             pb.clearContents()
             pb.setString(finalPrompt, forType: .string)
+            lastWrittenChangeCount = pb.changeCount
             postKey(CGKeyCode(kVK_ANSI_V), flags: .maskCommand)
             if autoSubmit {
                 try? await Task.sleep(for: .milliseconds(180))
+                try ensureFrontmost(expectedBundleIDs: spec.bundleIDs, displayName: spec.displayName)
                 postKey(CGKeyCode(kVK_Return), flags: [])
             }
         } else if autoSubmit && !imageDatas.isEmpty {
             try? await Task.sleep(for: .milliseconds(200))
+            try ensureFrontmost(expectedBundleIDs: spec.bundleIDs, displayName: spec.displayName)
             postKey(CGKeyCode(kVK_Return), flags: [])
         }
+        completedPaste = true
     }
 
     private static func activateApp(spec: DesktopAppSpec) async throws {
         for bundleID in spec.bundleIDs {
             if let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
                 app.activate(options: [.activateAllWindows])
-                try? await Task.sleep(for: .milliseconds(220))
+                try await waitUntilFrontmost(
+                    expectedBundleIDs: spec.bundleIDs,
+                    displayName: spec.displayName,
+                    timeoutMs: 1500
+                )
                 return
             }
         }
@@ -190,7 +299,16 @@ enum DesktopAppSender {
         config.activates = true
         do {
             _ = try await NSWorkspace.shared.openApplication(at: appURL, configuration: config)
-            try? await Task.sleep(for: .milliseconds(1500))
+            try await waitUntilFrontmost(
+                expectedBundleIDs: spec.bundleIDs,
+                displayName: spec.displayName,
+                timeoutMs: 4000
+            )
+            // Allow cold-launched Electron/WebView windows extra time to focus their input.
+            try? await Task.sleep(for: .milliseconds(800))
+            try ensureFrontmost(expectedBundleIDs: spec.bundleIDs, displayName: spec.displayName)
+        } catch let sendErr as SendError {
+            throw sendErr
         } catch {
             let err = SendError.launchFailed(spec.displayName, error.localizedDescription)
             Notifier.warn(err.localizedDescription)

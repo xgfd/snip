@@ -21,7 +21,7 @@ Snip is a native macOS menu bar app that mirrors the macOS Screenshot experience
 ## Supported Backends
 
 - **Antigravity (direct ConnectRPC):** Discovers the local `~/.gemini/antigravity/daemon/hub_*.json` Language Server to list conversations, auto-match the most relevant session locally (using window titles, created artifacts, recent messages, learned window affinity, and fallback on-device Vision OCR), queue messages while a session is running, and attach inline PNGs without stealing focus. Falls back cleanly to paste mode if the hub isn't running.
-- **Claude Code (`claude`) and Codex CLI (`codex`):** Automatically shown when installed on your Mac (via `PATH`, Homebrew, `~/.local/bin`, nvm, etc.). Lists recent local sessions from `~/.claude/projects/` and `~/.codex/sessions/`, auto-matches screenshots to the right session and workspace, and opens or resumes the session in iTerm2 or Terminal (`claude --resume` with `--add-dir`, `codex resume -i <image>`) with zero Accessibility or AppleScript permissions required.
+- **Claude Code (`claude`) and Codex CLI (`codex`):** Automatically shown when installed on your Mac (via `PATH`, Homebrew, `~/.local/bin`, nvm, etc.). Lists recent local sessions from `~/.claude/projects/` and `~/.codex/sessions/`, auto-matches screenshots to the right session and workspace, and opens or resumes the session in iTerm2 or Terminal (`claude --resume` with `--add-dir`, `codex resume -i <image>`) with zero Accessibility or AppleScript permissions required (when `Claude.app` is already running and Accessibility is granted, Claude Code can also hand off directly to Claude Desktop).
 - **Claude, ChatGPT, and Codex desktop apps:** Automatically shown in the menu when installed on your Mac (`Claude.app`, `ChatGPT.app`, `Codex.app`), sending screenshots and prompts via Accessibility + clipboard paste.
 - **Extensible SwiftPM libraries (`SnipCore`, `SnipApp`):** Implement `AgentBackendProvider` and register it with `BackendRegistry` from a wrapper package to plug in custom backends, local hub descriptors, or session-matching rules without forking core code.
 
@@ -52,4 +52,4 @@ SNIP_SIGN_IDENTITY="Snip Dev" ./Scripts/make_app.sh
 - `Sources/SnipCore/` — Pure, testable matching, brain-context and CLI session parsing, `#N` reference editing, Quartz/AppKit geometry, EXIF-aware PNG encoding, and payload building.
 - `Sources/SnipApp/` — Native AppKit + SwiftUI overlay, floating composer, ConnectRPC client, `AgentBackendProvider` / `BackendRegistry`, CLI terminal launchers, and desktop app senders.
 - `Sources/SnipMain/` — Minimal executable entrypoint (`SnipAppLauncher.run()`).
-- `Tests/SnipTests/` — Swift Testing unit test suite for `SnipCore`.
+- `Tests/SnipTests/` — Swift Testing unit test suite for `SnipCore` and `SnipApp`.

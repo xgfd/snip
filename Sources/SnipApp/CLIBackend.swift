@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import SnipCore
 
@@ -23,6 +24,7 @@ public final class CLIBackendProvider: AgentBackendProvider {
         case emptyPayload
         case scriptWriteFailed(String)
         case terminalLaunchFailed(String)
+        case claudeDesktopHandoffFailed(String)
 
         public var errorDescription: String? {
             switch self {
@@ -34,6 +36,8 @@ public final class CLIBackendProvider: AgentBackendProvider {
                 return "Could not prepare CLI attachments: \(detail)"
             case .terminalLaunchFailed(let detail):
                 return "Could not open Terminal for CLI session: \(detail)"
+            case .claudeDesktopHandoffFailed(let detail):
+                return "Could not hand off session to Claude Desktop: \(detail)"
             }
         }
     }
@@ -51,6 +55,7 @@ public final class CLIBackendProvider: AgentBackendProvider {
     private var cachedExecutablePath: String?
     private var executableCheckedAt: Date = .distantPast
     private let executableCacheTTL: TimeInterval = 10.0
+    private let executableResolver: @Sendable (String) -> String?
 
     private var cachedContexts: [String: SessionContext] = [:]
     private var contextsLoadedAt: Date = .distantPast
@@ -63,6 +68,17 @@ public final class CLIBackendProvider: AgentBackendProvider {
     public init(backend: CascadeBackend, kind: CLIAgentKind) {
         self.backend = backend
         self.kind = kind
+        self.executableResolver = { CLISessionParser.resolveExecutable(named: $0) }
+    }
+
+    init(
+        backend: CascadeBackend,
+        kind: CLIAgentKind,
+        executableResolver: @escaping @Sendable (String) -> String?
+    ) {
+        self.backend = backend
+        self.kind = kind
+        self.executableResolver = executableResolver
     }
 
     public var isAvailable: Bool {
@@ -82,7 +98,7 @@ public final class CLIBackendProvider: AgentBackendProvider {
         if !forceRefresh, now.timeIntervalSince(executableCheckedAt) < executableCacheTTL {
             return cachedExecutablePath
         }
-        let resolved = CLISessionParser.resolveExecutable(named: kind.executableName)
+        let resolved = executableResolver(kind.executableName)
         cachedExecutablePath = resolved
         executableCheckedAt = now
         return resolved
@@ -131,7 +147,13 @@ public final class CLIBackendProvider: AgentBackendProvider {
     }
 
     public func composerPlaceholder(hasDirectRPC: Bool) -> String {
-        "Ask \(backend.displayName)… (Enter to open in Terminal)"
+        if kind == .claudeCode
+            && DesktopAppSender.isRunning(DesktopAppBackendProvider.claude.spec)
+            && Permissions.accessibilityTrusted(prompting: false)
+        {
+            return "Ask \(backend.displayName)… (Enter to send to Claude App)"
+        }
+        return "Ask \(backend.displayName)… (Enter to open in Terminal)"
     }
 
     public func contextCacheKey() -> String {
@@ -187,10 +209,22 @@ public final class CLIBackendProvider: AgentBackendProvider {
         prompt: String,
         openOrFocus: Bool
     ) async throws -> String? {
-        guard let executablePath = resolvedExecutablePath(forceRefresh: true) else {
-            throw CLIError.executableNotFound(kind.executableName)
-        }
+        try await sendCustomMessage(
+            items: items,
+            target: target,
+            prompt: prompt,
+            openOrFocus: openOrFocus,
+            preferDesktopApp: false
+        )
+    }
 
+    func sendCustomMessage(
+        items: [CascadeSendItem],
+        target: CascadeSendTarget,
+        prompt: String,
+        openOrFocus: Bool,
+        preferDesktopApp: Bool
+    ) async throws -> String? {
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !items.isEmpty || !trimmedPrompt.isEmpty else {
             throw CLIError.emptyPayload
@@ -207,9 +241,38 @@ public final class CLIBackendProvider: AgentBackendProvider {
             workingDirectory = defaultWorkingDirectory()
         }
 
+        let shouldUseClaudeDesktop: Bool
+        if kind == .claudeCode {
+            if preferDesktopApp {
+                shouldUseClaudeDesktop = true
+            } else {
+                // Only hand off CLI sends to Claude Desktop when it is already running
+                // AND Accessibility is already granted; otherwise fall back cleanly to Terminal.
+                shouldUseClaudeDesktop =
+                    DesktopAppSender.isRunning(DesktopAppBackendProvider.claude.spec)
+                    && Permissions.accessibilityTrusted(prompting: false)
+            }
+        } else {
+            shouldUseClaudeDesktop = false
+        }
+
+        if shouldUseClaudeDesktop {
+            return try await sendToClaudeDesktopApp(
+                items: items,
+                sessionId: sessionId,
+                workingDirectory: workingDirectory,
+                prompt: trimmedPrompt
+            )
+        }
+
+        guard let executablePath = resolvedExecutablePath(forceRefresh: true) else {
+            throw CLIError.executableNotFound(kind.executableName)
+        }
+
         let agentKind = kind
         let scriptURL: URL = try await Task.detached(priority: .userInitiated) {
-            try Self.prepareLaunchScript(
+            Self.pruneOldAttachments()
+            return try Self.prepareLaunchScript(
                 kind: agentKind,
                 executablePath: executablePath,
                 items: items,
@@ -223,6 +286,266 @@ public final class CLIBackendProvider: AgentBackendProvider {
         return sessionId ?? ""
     }
 
+    private func sendToClaudeDesktopApp(
+        items: [CascadeSendItem],
+        sessionId: String?,
+        workingDirectory: String?,
+        prompt: String
+    ) async throws -> String? {
+        if !Permissions.accessibilityTrusted(prompting: true) {
+            let err = DesktopAppSender.SendError.accessibilityDenied(DesktopAppBackendProvider.claude.spec.displayName)
+            Notifier.warn(
+                err.localizedDescription,
+                settingsAnchor: "Privacy_Accessibility"
+            )
+            throw err
+        }
+
+        if let executablePath = resolvedExecutablePath(forceRefresh: true) {
+            try await Self.openClaudeDesktopSession(
+                executablePath: executablePath,
+                sessionId: sessionId,
+                workingDirectory: workingDirectory
+            )
+        } else if sessionId == nil {
+            var comps = URLComponents(string: "claude://code/new")
+            if let workingDirectory, !workingDirectory.isEmpty {
+                comps?.queryItems = [URLQueryItem(name: "folder", value: workingDirectory)]
+            }
+            guard let url = comps?.url, NSWorkspace.shared.open(url) else {
+                throw CLIError.executableNotFound(kind.executableName)
+            }
+        } else {
+            throw CLIError.executableNotFound(kind.executableName)
+        }
+
+        // Wait briefly for Claude Desktop to switch conversations, then paste without
+        // auto-submitting so a slow session switch never submits into the previous chat.
+        try? await Task.sleep(for: .milliseconds(350))
+        try await DesktopAppSender.send(
+            spec: DesktopAppBackendProvider.claude.spec,
+            items: items,
+            target: .currentChat,
+            prompt: prompt,
+            autoSubmit: false
+        )
+        return sessionId ?? ""
+    }
+
+    /// Builds a subprocess environment with `PATH` augmented so Node/Homebrew/shim-based
+    /// `claude` installs resolve their runtime when launched from a GUI `.app` bundle.
+    nonisolated static func claudeDesktopEnvironment(
+        executablePath: String,
+        baseEnv: [String: String] = ProcessInfo.processInfo.environment,
+        homeDir: String = FileManager.default.homeDirectoryForCurrentUser.path
+    ) -> [String: String] {
+        var env = baseEnv
+        let binDir = URL(fileURLWithPath: executablePath).deletingLastPathComponent().path
+        let existing = (env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin")
+            .split(separator: ":")
+            .map(String.init)
+        var ordered: [String] = []
+        var seen = Set<String>()
+        for dir in [binDir, "/opt/homebrew/bin", "/usr/local/bin", "\(homeDir)/.local/bin"] + existing {
+            if !dir.isEmpty && seen.insert(dir).inserted {
+                ordered.append(dir)
+            }
+        }
+        env["PATH"] = ordered.joined(separator: ":")
+        return env
+    }
+
+    private final class HandoffRunState: @unchecked Sendable {
+        let lock = NSLock()
+        var output = Data()
+        var timedOut = false
+        var finished = false
+        var continuation: CheckedContinuation<(status: Int32, output: String, timedOut: Bool), Error>?
+        var timer: DispatchSourceTimer?
+        var killWorkItem: DispatchWorkItem?
+    }
+
+    /// Runs a short-lived handoff subprocess without blocking cooperative threads,
+    /// continuously draining combined stdout/stderr and escalating SIGTERM -> SIGKILL
+    /// on timeout.
+    nonisolated static func runHandoffProcess(
+        executableURL: URL,
+        arguments: [String],
+        workingDirectory: String,
+        environment: [String: String],
+        timeoutSeconds: TimeInterval = 8.0
+    ) async throws -> (status: Int32, output: String, timedOut: Bool) {
+        let proc = Process()
+        proc.executableURL = executableURL
+        proc.arguments = arguments
+        proc.currentDirectoryURL = URL(fileURLWithPath: workingDirectory, isDirectory: true)
+        proc.environment = environment
+
+        let outPipe = Pipe()
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = outPipe
+        proc.standardError = outPipe
+
+        let state = HandoffRunState()
+        let maxOutputBytes = 65_536
+
+        outPipe.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
+            state.lock.withLock {
+                if state.output.count < maxOutputBytes {
+                    state.output.append(chunk.prefix(maxOutputBytes - state.output.count))
+                }
+            }
+        }
+
+        let finishOnce: @Sendable (Int32) -> Void = { status in
+            let (cont, timedOut): (
+                CheckedContinuation<(status: Int32, output: String, timedOut: Bool), Error>?,
+                Bool
+            ) = state.lock.withLock {
+                guard !state.finished else { return (nil, false) }
+                state.finished = true
+                state.timer?.cancel()
+                state.timer = nil
+                state.killWorkItem?.cancel()
+                state.killWorkItem = nil
+                let c = state.continuation
+                state.continuation = nil
+                return (c, state.timedOut)
+            }
+            guard let cont else { return }
+            let complete: @Sendable () -> Void = {
+                outPipe.fileHandleForReading.readabilityHandler = nil
+                try? outPipe.fileHandleForReading.close()
+                let combined: Data = state.lock.withLock { state.output }
+                let text = String(decoding: combined, as: UTF8.self)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                cont.resume(returning: (status, text, timedOut))
+            }
+            if timedOut {
+                complete()
+            } else {
+                // Allow a brief drain window for readabilityHandler without blocking on
+                // any grandchild process that inherited stdout/stderr.
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(
+                    deadline: .now() + 0.05,
+                    execute: complete
+                )
+            }
+        }
+
+        return try await withCheckedThrowingContinuation { continuation in
+            state.lock.withLock {
+                state.continuation = continuation
+            }
+
+            proc.terminationHandler = { finishedProc in
+                finishOnce(finishedProc.terminationStatus)
+            }
+
+            do {
+                try proc.run()
+                try? outPipe.fileHandleForWriting.close()
+            } catch {
+                outPipe.fileHandleForReading.readabilityHandler = nil
+                try? outPipe.fileHandleForReading.close()
+                try? outPipe.fileHandleForWriting.close()
+                let cont: CheckedContinuation<(status: Int32, output: String, timedOut: Bool), Error>? =
+                    state.lock.withLock {
+                        guard !state.finished else { return nil }
+                        state.finished = true
+                        let c = state.continuation
+                        state.continuation = nil
+                        return c
+                    }
+                cont?.resume(throwing: CLIError.claudeDesktopHandoffFailed(error.localizedDescription))
+                return
+            }
+
+            let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInitiated))
+            timer.schedule(deadline: .now() + timeoutSeconds)
+            timer.setEventHandler {
+                let shouldTerminate = state.lock.withLock { () -> Bool in
+                    guard !state.finished else { return false }
+                    state.timedOut = true
+                    return true
+                }
+                guard shouldTerminate else { return }
+                if proc.isRunning {
+                    proc.terminate()
+                    let pid = proc.processIdentifier
+                    let killItem = DispatchWorkItem {
+                        if proc.isRunning, pid > 0 {
+                            _ = Darwin.kill(pid, SIGKILL)
+                        }
+                        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.5) {
+                            finishOnce(-1)
+                        }
+                    }
+                    let scheduled = state.lock.withLock { () -> Bool in
+                        guard !state.finished else { return false }
+                        state.killWorkItem = killItem
+                        return true
+                    }
+                    if scheduled {
+                        DispatchQueue.global(qos: .userInitiated).asyncAfter(
+                            deadline: .now() + 0.3,
+                            execute: killItem
+                        )
+                    }
+                } else {
+                    finishOnce(proc.terminationStatus)
+                }
+            }
+            let shouldArmTimer = state.lock.withLock { () -> Bool in
+                guard !state.finished else { return false }
+                state.timer = timer
+                return true
+            }
+            if !shouldArmTimer {
+                timer.cancel()
+            }
+            timer.resume()
+        }
+    }
+
+    /// Invokes `claude --desktop [--resume <id>]` inside a minimal PTY via
+    /// `/usr/bin/script` (since `--desktop` rejects non-TTY stdout) to switch
+    /// Claude Desktop directly to the target Code session.
+    private nonisolated static func openClaudeDesktopSession(
+        executablePath: String,
+        sessionId: String?,
+        workingDirectory: String?
+    ) async throws {
+        var args = ["-q", "/dev/null", executablePath, "--desktop"]
+        if let sessionId, !sessionId.isEmpty {
+            args.append(contentsOf: ["--resume", sessionId])
+        }
+        let cwd = workingDirectory ?? FileManager.default.homeDirectoryForCurrentUser.path
+        let env = claudeDesktopEnvironment(executablePath: executablePath)
+        let result = try await runHandoffProcess(
+            executableURL: URL(fileURLWithPath: "/usr/bin/script"),
+            arguments: args,
+            workingDirectory: cwd,
+            environment: env,
+            timeoutSeconds: 8.0
+        )
+        if result.timedOut {
+            throw CLIError.claudeDesktopHandoffFailed("Timed out handing off session to Claude Desktop.")
+        }
+        if result.status != 0 {
+            throw CLIError.claudeDesktopHandoffFailed(
+                result.output.isEmpty
+                    ? "Claude Desktop handoff exited with status \(result.status)."
+                    : result.output
+            )
+        }
+    }
+
     // MARK: - Attachment Materialization & Pruning
 
     private nonisolated static let attachmentsRoot: URL = {
@@ -231,19 +554,28 @@ public final class CLIBackendProvider: AgentBackendProvider {
         return caches.appendingPathComponent("Snip/cli-attachments", isDirectory: true)
     }()
 
-    public nonisolated static func pruneOldAttachments(maxAge: TimeInterval = 24 * 3600) {
+    public nonisolated static func pruneOldAttachments(
+        maxAge: TimeInterval = 24 * 3600,
+        maxCount: Int = 30,
+        in root: URL? = nil
+    ) {
         let fm = FileManager.default
+        let targetRoot = root ?? attachmentsRoot
         guard let entries = try? fm.contentsOfDirectory(
-            at: attachmentsRoot,
+            at: targetRoot,
             includingPropertiesForKeys: [.contentModificationDateKey],
             options: [.skipsHiddenFiles]
         ) else { return }
         let cutoff = Date().addingTimeInterval(-maxAge)
-        for url in entries {
+        let sorted = entries.map { url -> (url: URL, mtime: Date) in
             let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
                 ?? .distantPast
-            if mtime < cutoff {
-                try? fm.removeItem(at: url)
+            return (url, mtime)
+        }.sorted { $0.mtime > $1.mtime }
+
+        for (index, entry) in sorted.enumerated() {
+            if index >= maxCount || entry.mtime < cutoff {
+                try? fm.removeItem(at: entry.url)
             }
         }
     }

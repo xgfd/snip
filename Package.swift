@@ -26,7 +26,7 @@ let package = Package(
         ),
         .testTarget(
             name: "SnipTests",
-            dependencies: ["SnipCore"],
+            dependencies: ["SnipCore", "SnipApp"],
             path: "Tests/SnipTests"
         ),
     ]
