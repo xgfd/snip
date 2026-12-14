@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Snip — Screenshot and ask your agent</title>
+  <meta name="description" content="Native macOS screenshot-to-agent menu bar app for Antigravity, Claude Code, Codex CLI, Claude, ChatGPT, and Codex. Press ⌥⌘S to snip and send inline." />
+  <link rel="icon" type="image/png" href="assets/app-icon-256.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="page">
+    <header class="header">
+      <a href="#" class="brand">
+        <img src="assets/app-icon-256.png" alt="Snip icon" width="26" height="26" />
+        <span>Snip</span>
+      </a>
+      <a href="https://github.com/xgfd/snip" target="_blank" rel="noopener" class="header-link">GitHub</a>
+    </header>
+
+    <main>
+      <section class="hero">
+        <h1>Screenshot and ask your agent</h1>
+        <p class="lead">
+          Press <kbd>⌥</kbd><kbd>⌘</kbd><kbd>S</kbd> on macOS to snip a message, meeting, or app and send it straight to
+          <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex CLI</strong>, <strong>Claude</strong>, <strong>ChatGPT</strong>, or <strong>Codex</strong>.
+        </p>
+
+        <figure class="visual" aria-label="Animated demo of Snip across messages, meetings, and multi-snip app edits">
+          <svg id="snipAnim" class="snip-anim" data-scene="chat" data-multi="false" viewBox="0 0 960 520" fill="none" xmlns="http://www.w3.org/2000/svg" role="img">
+            <defs>
+              <filter id="cardShadow" x="-12%" y="-12%" width="124%" height="132%">
+                <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#1E293B" flood-opacity="0.09" />
+              </filter>
+              <filter id="pillShadow" x="-15%" y="-25%" width="130%" height="170%">
+                <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#1E293B" flood-opacity="0.14" />
+              </filter>
+              <clipPath id="agentClip">
+                <rect x="652" y="138" width="208" height="260" rx="8" />
+              </clipPath>
+            </defs>
+
+            <!-- Studio Canvas -->
+            <rect width="960" height="520" rx="12" fill="#F8F7F3" />
+
+            <!-- Hotkey Pill -->
+            <g class="anim-hotkey">
+              <rect x="104" y="64" width="88" height="28" rx="8" fill="#111318" />
+              <text x="148" y="82" text-anchor="middle" font-family="Inter, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#FFFFFF" letter-spacing="1.5">⌥ ⌘ S</text>
+            </g>
+
+            <!-- LEFT: Source macOS Window -->
+            <g filter="url(#cardShadow)">
+              <rect x="104" y="108" width="390" height="296" rx="12" fill="#FFFFFF" stroke="#DFE3EB" stroke-width="1.2" />
+              <path d="M104 120C104 113.373 109.373 108 116 108H482C488.627 108 494 113.373 494 120V136H104V120Z" fill="#F3F5F9" />
+              <line x1="104" y1="136" x2="494" y2="136" stroke="#E5E9F0" stroke-width="1" />
+              <circle cx="122" cy="122" r="4" fill="#CBD2DF" />
+              <circle cx="136" cy="122" r="4" fill="#CBD2DF" />
+              <circle cx="150" cy="122" r="4" fill="#CBD2DF" />
+              <text id="leftWinTitle" x="299" y="125.5" text-anchor="middle" font-family="Inter, -apple-system, sans-serif" font-size="9.5" font-weight="500" fill="#64748B">Google Chat</text>
+
+              <!-- Sidebar -->
+              <rect x="104" y="136" width="80" height="268" fill="#F8F9FC" />
+              <line x1="184" y1="136" x2="184" y2="404" stroke="#E5E9F0" stroke-width="1" />
+              <rect x="116" y="150" width="16" height="16" rx="4" fill="#DCE2EC" />
+              <rect x="116" y="182" width="54" height="15" rx="4" fill="#E8EDF5" />
+              <rect x="122" y="187" width="34" height="4.5" rx="2" fill="#94A3B8" />
+              <rect x="122" y="210" width="38" height="4.5" rx="2" fill="#CBD5E1" />
+              <rect x="122" y="228" width="28" height="4.5" rx="2" fill="#CBD5E1" />
+              <rect x="122" y="246" width="34" height="4.5" rx="2" fill="#CBD5E1" />
+
+              <!-- SCENE 1: CHAT THREAD -->
+              <g class="scene-layer scene-chat">
+                <circle cx="212" cy="166" r="10" fill="#DBEAFE" />
+                <rect x="230" y="156" width="76" height="6" rx="3" fill="#94A3B8" />
+                <rect x="230" y="168" width="210" height="5" rx="2.5" fill="#CBD5E1" />
+                <rect x="230" y="179" width="164" height="5" rx="2.5" fill="#E2E8F0" />
+
+                <rect x="198" y="202" width="280" height="96" rx="10" fill="#F8FAFD" stroke="#D8DFEC" />
+                <circle cx="216" cy="222" r="10" fill="#BFDBFE" />
+                <rect x="234" y="213" width="94" height="6.5" rx="3" fill="#64748B" />
+                <rect x="336" y="214" width="36" height="5" rx="2.5" fill="#CBD5E1" />
+                <rect x="234" y="229" width="224" height="5.5" rx="2.5" fill="#94A3B8" />
+                <rect x="234" y="242" width="208" height="5.5" rx="2.5" fill="#94A3B8" />
+                <rect x="234" y="255" width="184" height="5.5" rx="2.5" fill="#B6C8F6" />
+                <rect x="234" y="269" width="136" height="5.5" rx="2.5" fill="#CBD5E1" />
+
+                <circle cx="212" cy="326" r="10" fill="#E2E8F0" />
+                <rect x="230" y="317" width="68" height="6" rx="3" fill="#CBD5E1" />
+                <rect x="230" y="329" width="150" height="5" rx="2.5" fill="#E2E8F0" />
+              </g>
+
+              <!-- SCENE 2: GOOGLE MEET SCREEN SHARE -->
+              <g class="scene-layer scene-chart">
+                <rect x="184" y="136" width="310" height="268" fill="#1E232B" />
+                <rect x="196" y="154" width="222" height="196" rx="8" fill="#FFFFFF" />
+                <rect x="208" y="166" width="96" height="7" rx="3.5" fill="#94A3B8" />
+                <rect x="208" y="178" width="60" height="4.5" rx="2.25" fill="#CBD5E1" />
+                <rect x="210" y="200" width="54" height="32" rx="6" fill="#EFF4FF" stroke="#93C5FD" stroke-width="1.2" />
+                <rect x="219" y="213" width="36" height="5" rx="2.5" fill="#4F79E8" />
+                <path d="M264 216H282" stroke="#94A3B8" stroke-width="1.4" stroke-linecap="round" />
+                <rect x="282" y="200" width="54" height="32" rx="6" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.2" />
+                <rect x="291" y="213" width="36" height="5" rx="2.5" fill="#64748B" />
+                <path d="M336 216H354" stroke="#94A3B8" stroke-width="1.4" stroke-linecap="round" />
+                <rect x="354" y="200" width="52" height="32" rx="6" fill="#ECFDF5" stroke="#86EFAC" stroke-width="1.2" />
+                <rect x="363" y="213" width="34" height="5" rx="2.5" fill="#15803D" />
+                <path d="M309 232V256" stroke="#94A3B8" stroke-width="1.4" stroke-dasharray="3 2" />
+                <rect x="242" y="256" width="134" height="36" rx="6" fill="#FAFBFD" stroke="#CBD5E1" stroke-width="1.2" />
+                <rect x="256" y="268" width="72" height="5" rx="2.5" fill="#94A3B8" />
+                <rect x="256" y="278" width="104" height="4" rx="2" fill="#CBD5E1" />
+                <rect x="208" y="310" width="144" height="5" rx="2.5" fill="#E2E8F0" />
+                <rect x="208" y="322" width="102" height="5" rx="2.5" fill="#E2E8F0" />
+
+                <rect x="426" y="154" width="58" height="44" rx="6" fill="#2D3440" />
+                <circle cx="455" cy="172" r="9" fill="#60A5FA" />
+                <rect x="438" y="187" width="34" height="4" rx="2" fill="#64748B" />
+
+                <rect x="426" y="206" width="58" height="44" rx="6" fill="#2D3440" />
+                <circle cx="455" cy="224" r="9" fill="#34D399" />
+                <rect x="440" y="239" width="30" height="4" rx="2" fill="#64748B" />
+
+                <rect x="426" y="258" width="58" height="44" rx="6" fill="#2D3440" />
+                <circle cx="455" cy="276" r="9" fill="#FBBF24" />
+                <rect x="436" y="291" width="38" height="4" rx="2" fill="#64748B" />
+
+                <circle cx="304" cy="378" r="10" fill="#374151" />
+                <circle cx="330" cy="378" r="10" fill="#374151" />
+                <circle cx="356" cy="378" r="10" fill="#374151" />
+                <rect x="374" y="368" width="28" height="20" rx="10" fill="#EA4335" />
+              </g>
+
+              <!-- SCENE 3: APP / MULTI-SNIP -->
+              <g class="scene-layer scene-app">
+                <rect x="200" y="150" width="112" height="10" rx="5" fill="#E2E7F0" />
+                <rect x="392" y="147" width="40" height="16" rx="5" fill="#FFFFFF" stroke="#DFE3EB" />
+                <rect x="438" y="147" width="40" height="16" rx="5" fill="#D5DCE8" />
+                <rect x="200" y="176" width="278" height="24" rx="7" fill="#FAFBFD" stroke="#E5E9F0" />
+                <rect x="208" y="183" width="42" height="10" rx="5" fill="#B6C8F6" />
+                <rect x="258" y="183" width="36" height="10" rx="5" fill="#E5E9F0" />
+                <rect x="200" y="214" width="132" height="78" rx="8" fill="#F8FAFD" stroke="#D5DCE8" />
+                <rect x="212" y="224" width="56" height="5" rx="2.5" fill="#94A3B8" />
+                <rect x="214" y="262" width="16" height="20" rx="3" fill="#DBEAFE" />
+                <rect x="236" y="254" width="16" height="28" rx="3" fill="#BFDBFE" />
+                <rect x="258" y="246" width="16" height="36" rx="3" fill="#93C5FD" />
+                <rect x="280" y="236" width="16" height="46" rx="3" fill="#4F79E8" />
+                <rect x="302" y="242" width="16" height="40" rx="3" fill="#93C5FD" />
+
+                <rect x="344" y="214" width="134" height="78" rx="8" fill="#F8FAFD" stroke="#D5DCE8" />
+                <rect x="356" y="225" width="64" height="5.5" rx="2.75" fill="#64748B" />
+                <rect x="356" y="240" width="96" height="4.5" rx="2.25" fill="#CBD5E1" />
+                <rect x="356" y="252" width="84" height="4.5" rx="2.25" fill="#E2E8F0" />
+                <rect x="356" y="264" width="72" height="4.5" rx="2.25" fill="#E2E8F0" />
+
+                <rect x="200" y="304" width="132" height="78" rx="8" fill="#F8FAFD" stroke="#E5E9F0" />
+                <rect x="212" y="315" width="16" height="16" rx="4" fill="#CBD5E1" />
+                <rect x="212" y="342" width="84" height="5" rx="2.5" fill="#E2E8F0" />
+
+                <rect x="344" y="304" width="134" height="78" rx="8" fill="#F8FAFD" stroke="#E5E9F0" />
+                <rect x="356" y="315" width="16" height="16" rx="4" fill="#CBD5E1" />
+                <rect x="356" y="342" width="84" height="5" rx="2.5" fill="#E2E8F0" />
+              </g>
+            </g>
+
+            <!-- Real macOS / Snip Drag Overlay -->
+            <g id="dragOverlay" opacity="0">
+              <path id="dragScrim" fill="#000000" fill-opacity="0.18" fill-rule="evenodd" d="" />
+              <rect id="dragOuter" x="0" y="0" width="0" height="0" fill="none" stroke="#000000" stroke-opacity="0.45" stroke-width="1" />
+              <rect id="dragInner" x="0" y="0" width="0" height="0" fill="none" stroke="#FFFFFF" stroke-opacity="0.95" stroke-width="1" />
+              <g id="dragCrosshair">
+                <line x1="-9" y1="0" x2="9" y2="0" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" />
+                <line x1="0" y1="-9" x2="0" y2="9" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" />
+                <line x1="-8" y1="0" x2="8" y2="0" stroke="#111318" stroke-width="1.3" stroke-linecap="round" />
+                <line x1="0" y1="-8" x2="0" y2="8" stroke="#111318" stroke-width="1.3" stroke-linecap="round" />
+                <circle cx="0" cy="0" r="1.6" fill="#FFFFFF" stroke="#111318" stroke-width="1" />
+              </g>
+              <g id="dragBadge">
+                <rect id="dragBadgeBg" x="12" y="10" width="60" height="18" rx="5" fill="#000000" fill-opacity="0.72" />
+                <text id="dragBadgeTxt" x="42" y="22" text-anchor="middle" font-family="JetBrains Mono, ui-monospace, monospace" font-size="9.5" font-weight="500" fill="#FFFFFF">0 × 0</text>
+              </g>
+            </g>
+
+            <!-- Floating Real-UI Snip NSPanel -->
+            <g class="anim-composer" filter="url(#pillShadow)">
+              <rect id="compBg" x="218" y="286" width="292" height="194" rx="12" fill="#FBFBFD" fill-opacity="0.97" stroke="#CFD4DC" stroke-width="1" />
+
+              <circle cx="231" cy="298" r="4" fill="#FF5F57" stroke="#E0443E" stroke-width="0.5" />
+              <circle cx="244" cy="298" r="4" fill="#E2E5EA" />
+              <circle cx="257" cy="298" r="4" fill="#E2E5EA" />
+
+              <text id="compTitle" x="232" y="319" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="11" font-weight="600" fill="#1D1D1F">Google Chat</text>
+              <text id="compSub" x="232" y="331" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="9.5" fill="#86868B">Region · 288×104</text>
+
+              <!-- Captures Strip -->
+              <g class="anim-thumb-1">
+                <rect class="thumb-border-1" x="232" y="339" width="66" height="44" rx="5" fill="#F2F4F8" stroke="#C7CCD6" stroke-width="1" />
+                <rect x="239" y="347" width="12" height="9" rx="2" fill="#9FB0C8" />
+                <rect x="239" y="360" width="44" height="3.5" rx="1.75" fill="#CBD5E1" />
+                <rect x="239" y="367" width="32" height="3.5" rx="1.75" fill="#93B4F6" />
+                <rect class="badge-1" x="235" y="342" width="18" height="12" rx="6" fill="#000000" fill-opacity="0.72" />
+                <text x="244" y="350.5" text-anchor="middle" font-family="-apple-system, Inter, sans-serif" font-size="7.5" font-weight="700" fill="#FFFFFF">#1</text>
+                <g class="multi-only">
+                  <circle cx="294" cy="343" r="5.5" fill="#000000" fill-opacity="0.72" />
+                  <path d="M292 341L296 345M296 341L292 345" stroke="#FFFFFF" stroke-width="1.2" stroke-linecap="round" />
+                </g>
+              </g>
+
+              <g class="anim-thumb-2 multi-only">
+                <rect class="thumb-border-2" x="306" y="339" width="66" height="44" rx="5" fill="#F2F4F8" stroke="#C7CCD6" stroke-width="1" />
+                <rect x="314" y="352" width="32" height="3.5" rx="1.75" fill="#64748B" />
+                <rect x="314" y="360" width="46" height="3" rx="1.5" fill="#CBD5E1" />
+                <rect x="314" y="367" width="38" height="3" rx="1.5" fill="#CBD5E1" />
+                <rect class="badge-2" x="309" y="342" width="18" height="12" rx="6" fill="#000000" fill-opacity="0.72" />
+                <text x="318" y="350.5" text-anchor="middle" font-family="-apple-system, Inter, sans-serif" font-size="7.5" font-weight="700" fill="#FFFFFF">#2</text>
+                <circle cx="368" cy="343" r="5.5" fill="#000000" fill-opacity="0.72" />
+                <path d="M366 341L370 345M370 341L366 345" stroke="#FFFFFF" stroke-width="1.2" stroke-linecap="round" />
+              </g>
+
+              <g id="addSnipBtn">
+                <rect x="306" y="339" width="44" height="44" rx="5" fill="none" stroke="#C7CCD6" stroke-width="1" stroke-dasharray="3.5 2.5" />
+                <path d="M328 355V367M322 361H334" stroke="#86868B" stroke-width="1.5" stroke-linecap="round" />
+              </g>
+
+              <line x1="218" y1="391" x2="510" y2="391" stroke="#E5E5EA" stroke-width="1" />
+
+              <!-- Native macOS Target Bar -->
+              <rect x="232" y="398" width="76" height="19" rx="5" fill="#FFFFFF" stroke="#D1D1D6" stroke-width="0.9" />
+              <text x="263" y="410.5" text-anchor="middle" font-family="-apple-system, Inter, sans-serif" font-size="9" font-weight="600" fill="#1D1D1F">Antigravity</text>
+              <path d="M298 405.5L300.5 403L303 405.5M298 409.5L300.5 412L303 409.5" stroke="#86868B" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+
+              <text x="316" y="410.5" text-anchor="middle" font-family="-apple-system, Inter, sans-serif" font-size="9.5" fill="#86868B">→</text>
+
+              <rect x="324" y="398" width="144" height="19" rx="5" fill="#FFFFFF" stroke="#D1D1D6" stroke-width="0.9" />
+              <path d="M333 404L334.1 406.9L337 408L334.1 409.1L333 412L331.9 409.1L329 408L331.9 406.9Z" fill="#86868B" />
+              <text id="compTarget" x="341" y="410.5" font-family="-apple-system, Inter, sans-serif" font-size="9" fill="#1D1D1F">Weekly Status</text>
+              <path d="M458 405.5L460.5 403L463 405.5M458 409.5L460.5 412L463 409.5" stroke="#86868B" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+
+              <line x1="218" y1="424" x2="510" y2="424" stroke="#E5E5EA" stroke-width="1" />
+
+              <!-- Native Composer Row -->
+              <path d="M236 456L242.5 449.5C243.8 448.2 245.9 448.2 247.2 449.5C248.5 450.8 248.5 452.9 247.2 454.2L239.2 462.2C237.2 464.2 234 464.2 232 462.2C230 460.2 230 457 232 455L239.5 447.5" stroke="#86868B" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+
+              <g class="anim-msg-line-1">
+                <text id="compPrompt1" x="255" y="443" font-family="-apple-system, Inter, sans-serif" font-size="9.5" fill="#1D1D1F">draft a reply with the latest status</text>
+              </g>
+              <g class="anim-msg-line-2 multi-only">
+                <text id="compPrompt2" x="255" y="460" font-family="-apple-system, Inter, sans-serif" font-size="9.5" fill="#1D1D1F">#2 put them in this summary card</text>
+              </g>
+
+              <g stroke="#86868B" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="466.5" y="449" width="5" height="9" rx="2.5" fill="none" />
+                <path d="M464 455.5C464 458.2 466.2 460.5 469 460.5C471.8 460.5 474 458.2 474 455.5" />
+                <line x1="469" y1="460.5" x2="469" y2="463.5" />
+              </g>
+
+              <g class="anim-send-btn">
+                <circle cx="491" cy="456" r="10" fill="#1D1D1F" />
+                <path d="M491 460.5V451.5M487.5 455L491 451.5L494.5 455" stroke="#FFFFFF" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+              </g>
+            </g>
+
+            <!-- Dashed Transfer Arc -->
+            <path class="anim-arc" d="M512 404 C 566 404, 580 264, 636 254" stroke="#7B93C9" stroke-width="1.6" stroke-dasharray="4 4" stroke-linecap="round" />
+            <path class="anim-arc-head" d="M631 249.5L637.5 254L631.5 258.5" stroke="#7B93C9" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+
+            <!-- Flying Snips -->
+            <g class="anim-fly-1" filter="url(#pillShadow)">
+              <rect x="-26" y="-20" width="52" height="40" rx="6" fill="#FFFFFF" stroke="#D5DCE8" stroke-width="1.2" />
+              <rect x="-19" y="-13" width="11" height="9" rx="2.5" fill="#9FB0C8" />
+              <rect x="-19" y="0" width="36" height="3.5" rx="1.75" fill="#CBD5E1" />
+              <rect x="-19" y="7" width="24" height="3.5" rx="1.75" fill="#93B4F6" />
+            </g>
+
+            <g class="anim-fly-2 multi-only" filter="url(#pillShadow)">
+              <rect x="-26" y="-20" width="52" height="40" rx="6" fill="#FFFFFF" stroke="#D5DCE8" stroke-width="1.2" />
+              <rect x="-18" y="-9" width="24" height="3.5" rx="1.75" fill="#64748B" />
+              <rect x="-18" y="-1" width="34" height="3" rx="1.5" fill="#CBD5E1" />
+              <rect x="-18" y="6" width="28" height="3" rx="1.5" fill="#CBD5E1" />
+            </g>
+
+            <!-- RIGHT: Antigravity Window -->
+            <g filter="url(#cardShadow)">
+              <rect x="646" y="108" width="220" height="296" rx="12" fill="#FFFFFF" stroke="#DFE3EB" stroke-width="1.2" />
+              <path d="M646 120C646 113.373 651.373 108 658 108H854C860.627 108 866 113.373 866 120V136H646V120Z" fill="#F3F5F9" />
+              <line x1="646" y1="136" x2="866" y2="136" stroke="#E5E9F0" stroke-width="1" />
+              <circle cx="664" cy="122" r="4" fill="#CBD2DF" />
+              <circle cx="678" cy="122" r="4" fill="#CBD2DF" />
+              <circle cx="692" cy="122" r="4" fill="#CBD2DF" />
+              <text x="764" y="125.5" text-anchor="middle" font-family="Inter, -apple-system, sans-serif" font-size="9.5" font-weight="500" fill="#64748B">Antigravity</text>
+
+              <g clip-path="url(#agentClip)">
+                <rect x="660" y="150" width="186" height="54" rx="8" fill="#F8FAFD" stroke="#E5E9F0" />
+                <rect x="670" y="160" width="10" height="10" rx="3" fill="#4F79E8" />
+                <rect x="686" y="162" width="66" height="5" rx="2.5" fill="#94A3B8" />
+                <rect x="670" y="179" width="146" height="4.5" rx="2.25" fill="#CBD5E1" />
+                <rect x="670" y="189" width="108" height="4.5" rx="2.25" fill="#E2E8F0" />
+
+                <g class="anim-agent-msg">
+                  <rect x="674" y="216" width="178" height="74" rx="8" fill="#F4F7FE" stroke="#C5D7FA" />
+                  <rect x="684" y="225" width="24" height="19" rx="4" fill="#FFFFFF" stroke="#CBD5E1" />
+                  <rect x="688" y="229" width="6" height="4.5" rx="1" fill="#9FB0C8" />
+                  <rect x="688" y="236" width="14" height="2.5" rx="1.25" fill="#93B4F6" />
+                  <g class="multi-only">
+                    <rect x="712" y="225" width="24" height="19" rx="4" fill="#FFFFFF" stroke="#CBD5E1" />
+                    <rect x="716" y="230" width="12" height="2.5" rx="1.25" fill="#64748B" />
+                    <rect x="716" y="236" width="16" height="2.5" rx="1.25" fill="#CBD5E1" />
+                  </g>
+                  <text id="agentPromptLine1" x="684" y="258" font-family="Inter, -apple-system, sans-serif" font-size="8.5" font-weight="500" fill="#1E293B">draft a reply with the latest status</text>
+                  <text id="agentPromptLine2" x="684" y="272" font-family="Inter, -apple-system, sans-serif" font-size="8.5" fill="#475569"></text>
+                </g>
+
+                <g class="anim-agent-reply">
+                  <rect x="660" y="302" width="192" height="86" rx="8" fill="#F8FAFD" stroke="#E5E9F0" />
+                  <rect x="670" y="312" width="10" height="10" rx="3" fill="#4F79E8" />
+                  <text id="agentReplyHead" x="686" y="320.5" font-family="Inter, -apple-system, sans-serif" font-size="8.5" font-weight="600" fill="#1E293B">Drafted concise reply</text>
+                  <rect class="reply-line-1" x="670" y="332" width="164" height="4.5" rx="2.25" fill="#94A3B8" />
+                  <rect class="reply-line-2" x="670" y="344" width="140" height="4.5" rx="2.25" fill="#93B4F6" />
+                  <rect class="reply-line-3" x="670" y="356" width="154" height="4.5" rx="2.25" fill="#CBD5E1" />
+                  <rect class="reply-line-4" x="670" y="368" width="96" height="4.5" rx="2.25" fill="#CBD5E1" />
+                </g>
+              </g>
+            </g>
+          </svg>
+
+          <!-- 3 Example Switcher Pills -->
+          <div class="scene-pills" role="tablist" aria-label="Demo examples">
+            <button class="scene-pill active" data-scene="chat" role="tab" aria-selected="true">
+              <span class="pill-num">1</span> Reply to a Chat
+            </button>
+            <button class="scene-pill" data-scene="chart" role="tab" aria-selected="false">
+              <span class="pill-num">2</span> Ask in a Meeting
+            </button>
+            <button class="scene-pill" data-scene="app" role="tab" aria-selected="false">
+              <span class="pill-num">3</span> Edit with Multiple Snips
+            </button>
+          </div>
+        </figure>
+      </section>
+
+      <section class="points">
+        <div class="point">
+          <h2>Native capture</h2>
+          <p>Click a window or drag a region. Freezes the frame first and needs only Screen Recording permission.</p>
+        </div>
+        <div class="point">
+          <h2>Multiple snips, right chat</h2>
+          <p>Attach several screenshots (or paste with <code>⌘V</code>) in one prompt, and Snip automatically picks the matching conversation.</p>
+        </div>
+        <div class="point">
+          <h2>Direct delivery</h2>
+          <p>Sends inline PNGs to Antigravity, resumes Claude Code &amp; Codex CLI sessions in Terminal/iTerm2, or pastes into Claude, ChatGPT, and Codex desktop apps.</p>
+        </div>
+      </section>
+
+      <section class="install" id="install">
+        <div class="install-head">
+          <h2>Download</h2>
+          <span class="meta">macOS 14+ &middot; Apple Silicon</span>
+        </div>
+
+        <div class="download-box">
+          <div class="download-copy">
+            <strong>Snip for macOS</strong>
+            <p>Download the latest <code>Snip-*-macos.zip</code> from GitHub Releases, unzip, and drag <code>Snip.app</code> into <code>/Applications</code>.</p>
+          </div>
+          <a href="https://github.com/xgfd/snip/releases/latest" target="_blank" rel="noopener" class="btn-download">
+            Download Release
+          </a>
+        </div>
+
+        <p class="note">
+          On first launch, grant <strong>Screen Recording</strong> in System Settings. If macOS warns about an unsigned app, run <code>xattr -cr /Applications/Snip.app</code> or right-click &rsaquo; Open.
+        </p>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <a href="https://github.com/xgfd/snip" target="_blank" rel="noopener">xgfd/snip</a>
+      <a href="https://github.com/xgfd/snip/releases" target="_blank" rel="noopener">All Releases</a>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

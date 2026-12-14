@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Snip</string>
+    <key>CFBundleDisplayName</key><string>Snip</string>
+    <key>CFBundleIdentifier</key><string>com.xinwang.snip</string>
+    <key>CFBundleExecutable</key><string>Snip</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.1.5</string>
+    <key>CFBundleVersion</key><string>6</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSMicrophoneUsageDescription</key><string>Snip uses the microphone to let you dictate questions instead of typing them.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Snip uses speech recognition to transcribe what you say into the chat box.</string>
+</dict>
+</plist>
